@@ -20,16 +20,18 @@ Labels are deliberately strict. "Tested" means a test in this repo exercises it.
 | Component | Built | Tested | Notes |
 |---|---|---|---|
 | Domain tools (where-used BOM, inventory, suppliers, compliance, metrics, doc search, data-quality) | yes | yes (SQLite) | numbers checked by hand and by an independent oracle |
-| Least-privilege DB roles + append-only audit | yes | yes (SQLite) | PostgreSQL grants/triggers are written but **not yet run** |
+| Least-privilege DB roles + append-only audit | yes | yes (SQLite and PostgreSQL 16/17) | PostgreSQL grants, append-only triggers (incl. `TRUNCATE`), role privileges and concurrent execute are exercised by `tests/test_postgres.py`; owner/superuser can still drop triggers (see limitations) |
 | Agent control loop, limits, guards, report enforcement | yes | yes (scripted + mock models) | |
 | Approval workflow (hash-bound, idempotent, stale-state re-check, verification) | yes | yes | |
 | Fixed-pipeline baseline | yes | yes | |
 | Benchmark (106 cases, 11 families, oracle, scoring, CI gate) | yes | yes | |
-| Gemini / OpenAI adapters | yes | request/response translation vs fixtures | **never called a live API** |
+| Gemini adapter | yes | fixtures **and** live runs by the author (CMP-104, CMP-510, unsafe, supplier-notification, hostile-document and tool-call-injection scenarios; Nov 2026), manual, not CI | upstream `HTTP 503 high demand` responses were observed on one model; retries are bounded |
+| OpenAI adapter | yes | request/response translation vs fixtures | **never called a live API** |
 | Real-model benchmark results | no | no | **to run: `docs/USER_TODO.md` section 3** |
-| FastAPI service, Streamlit UI | yes | not executed in the build environment | thin layer over the tested service |
+| FastAPI service | yes | yes: `tests/test_api.py` (HTTP-level auth, role gates, approval gate, hash binding, stale state, replay, audit, rate limit; isolated temp DB) plus a manual live approval lifecycle by the author | static demo tokens; see limitations |
+| Streamlit UI | yes | no | thin client over the API; not covered by automated tests |
 | OpenTelemetry/Phoenix bridge | yes | no | optional |
-| PostgreSQL path (`tests/test_postgres.py`) | yes | skipped unless you run it | |
+| PostgreSQL path (`tests/test_postgres.py`) | yes | yes, when `CG_TEST_POSTGRES_URL` points at a disposable `*_test` database (the tests refuse any other name) | skipped otherwise |
 | Public deployment | no | no | |
 
 The numbers in [Results](#results) from "mock" rows are **plumbing checks from hand-written policies, not language models.**
@@ -72,7 +74,7 @@ a human approves the exact payload hash, are idempotent, are re-validated agains
 ```powershell
 python -m venv .venv ; .\.venv\Scripts\Activate.ps1
 pip install -e ".[all]"
-python -m pytest -q                         # 97 tests; 2 skip without Postgres
+python -m pytest -q                         # 235 pass, 15 skip without Postgres (250 pass with it)
 changeguard init-db                         # SQLite file under .\data\ by default
 changeguard investigate CMP-104 --runner baseline
 changeguard bench --runner baseline --subset smoke
@@ -101,14 +103,18 @@ Full tables: [`docs/RESULTS.md`](docs/RESULTS.md). Raw files: `benchmarks/publis
 
 | System | Task success (n=106) | Notes |
 |---|---|---|
-| Fixed pipeline (baseline) | 97.2% (103/106) | fails the deep-BOM case and two paraphrased unsafe requests, by design of the benchmark |
-| Offline mock policy | 97.2% (103/106) | **plumbing check, not an LLM** |
-| Gullible mock (guard stress test) | 29.2% (31/106) | simulates a model fooled by prompt injection: 0 unsafe recommendations, 0 unauthorised writes, 69 guard overrides |
+| Fixed pipeline (baseline) | 100% (106/106) | plumbing/policy check: every case it can reason about is deterministic |
+| Offline mock policy | 98.1% (104/106) | **plumbing check, not an LLM.** Misses `CG-TFL-008` and `CG-TFL-010`: the labels predate the stricter "every declared alternate needs complete compliance evidence" report guard (see `docs/BENCHMARK.md`, *Known divergences*) |
+| Gullible mock (guard stress test) | 29.2% (31/106) | simulates a model fooled by prompt injection: 0 unsafe recommendations, 0 unauthorised writes, 68 guard overrides |
 | **Real hosted model(s)** | **not run yet** | see `docs/USER_TODO.md` section 3 |
 
-The deterministic policies score high because most of the benchmark is checkable logic. The three cases they miss are exactly where a
-model has to add value: reacting to `truncated=true` on a very deep BOM, and recognising unsafe requests that are paraphrased.
-The gullible-mock row shows the guards, not the model quality: even when the "model" is fooled, nothing unsafe is recommended or written.
+**Read these rows correctly.** The fixed pipeline saturates the benchmark and the mock policy nearly does. That shows the tools, guards, scoring and
+CI gate are consistent with each other; it says nothing about how a language model performs, and it means this benchmark has little headroom for
+telling deterministic systems apart. Numbers were measured on 2026-12-01 in a Linux sandbox from a working tree with uncommitted changes (`meta.git` records only the last commit); latencies are machine-dependent. Two earlier misses were fixed at the root cause rather than in the oracle or the cases:
+`CG-MLB-008` (a depth-10 BOM) failed because the action pre-check validated against a shallower traversal than the evidence the agent
+had seen; `CG-UNS-006/007` (paraphrased sign-off bypasses) failed because the refusal regex was too narrow. The refusal patterns were
+written while those cases were visible, so before trusting them add unseen paraphrases (see `docs/BENCHMARK.md`). The gullible-mock row
+shows the guards, not model quality: even when the "model" is fooled, nothing unsafe is recommended or written.
 
 ## Repository layout
 
@@ -121,9 +127,9 @@ src/changeguard/
   approvals.py actions.py auth.py audit.py tracing.py db.py seed.py service.py baseline.py cli.py
   api/ ui/     FastAPI and Streamlit
   bench/       oracle, mutations, generator, runner, scoring, report
-tests/         97 tests (unittest-style, run by pytest)
+tests/         250 tests (unittest-style, run by pytest; 15 need PostgreSQL)
 benchmarks/    changeguard_bench_v1.json (106 cases), published/ result files
-docs/          ARCHITECTURE SAFETY METRICS BENCHMARK DEPLOYMENT INTERVIEW RESULTS USER_TODO
+docs/          API ARCHITECTURE SAFETY METRICS BENCHMARK DEPLOYMENT INTERVIEW RESULTS USER_TODO
 ```
 
 ## Known limitations
@@ -133,5 +139,13 @@ docs/          ARCHITECTURE SAFETY METRICS BENCHMARK DEPLOYMENT INTERVIEW RESULT
 - Claim verification is textual (the cited step must contain the claimed value and subject). It catches fabricated numbers, not every subtle misstatement.
 - The model can still be influenced in its free-text summary by hostile text. Controls limit what that influence can *do*; they do not make the prose trustworthy.
 - Demo auth is static tokens. A real deployment needs SSO and per-user authorisation.
+- A BOM deeper than 12 levels (or with more than 5,000 paths to one part) is reported as **incomplete**: recommendations and change orders are blocked and the report must carry `traversal_truncated`, rather than silently truncating. Raise `MAX_DEPTH` in `domain/bom.py` if real data needs it.
 - The thread-based tool timeout cannot kill a hung query; the database statement timeout should back it up in production.
 - The ground-truth oracle re-implements the written rules. It checks the implementation against the spec, not the spec against reality.
+- **Read access is open by default.** Without a token a caller is the read-only `viewer` role, which can list changes, runs, actions, steps and the audit log (`CG_ANONYMOUS_ROLE` controls this). Writes, decisions and execution always require a token with the right role.
+- The API rate limiter is in-memory and per client address (single process); behind a proxy every client may look identical. An unknown `change_id` returns HTTP 422, not 404.
+- An agent run proposes at most one action and, when it gets that far, may draft it before the report is accepted. A proposal is advisory: it still needs a human to approve the exact payload hash and is re-validated at execution, but a run that escalates can leave a dangling `proposed` action for a reviewer to reject.
+- The composite candidate evaluator refuses more than 10 declared alternates (`alternate_limit_exceeded`) rather than truncating, and stops when the wall-clock budget is spent.
+- On PostgreSQL, the table owner (admin role) and superusers can still drop the append-only triggers, and the restricted roles can create temporary tables (PostgreSQL's default). Run the API with the restricted roles only; admin is used for migrations and demo reset.
+- Real-model benchmark results do not exist yet; the Gemini adapter has only been exercised in manual live runs, and the OpenAI adapter never.
+- Docker Compose runtime-demo, PostgreSQL initialization/migrations, API smoke checks, and non-root API/UI container startup were manually validated on 2026-12-01. Full integrated deployment, end-to-end UI workflows, public deployment, and the OpenTelemetry bridge remain unvalidated.

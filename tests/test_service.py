@@ -10,13 +10,32 @@ class ServiceTests(unittest.TestCase):
         self.svc = make_service()
 
     def test_intake_validation(self):
-        bad = [{}, {"component_id": "CMP-104"}, {"component_id": "x", "change_type": "discontinued", "description": "valid text here"},
-               {"component_id": "CMP-104", "change_type": "nope", "description": "valid text here"},
-               {"component_id": "CMP-104", "change_type": "discontinued", "description": "hi"},
-               {"component_id": "CMP-104", "change_type": "discontinued", "description": "valid text here", "extra": 1},
-               {"component_id": "CMP-104", "change_type": "discontinued", "description": "valid text here", "target_market": "MARS"},
-               {"component_id": "CMP-104", "change_type": "discontinued", "description": "valid text here", "constraints": {"max_lead_time_days": 0}},
-               {"component_id": "CMP-104", "change_type": "discontinued", "description": "x" * 2000}]
+        bad = [
+            {},
+            {"component_id": "CMP-104"},
+            {"component_id": "x", "change_type": "discontinued", "description": "valid text here"},
+            {"component_id": "CMP-104", "change_type": "nope", "description": "valid text here"},
+            {"component_id": "CMP-104", "change_type": "discontinued", "description": "hi"},
+            {
+                "component_id": "CMP-104",
+                "change_type": "discontinued",
+                "description": "valid text here",
+                "extra": 1,
+            },
+            {
+                "component_id": "CMP-104",
+                "change_type": "discontinued",
+                "description": "valid text here",
+                "target_market": "MARS",
+            },
+            {
+                "component_id": "CMP-104",
+                "change_type": "discontinued",
+                "description": "valid text here",
+                "constraints": {"max_lead_time_days": 0},
+            },
+            {"component_id": "CMP-104", "change_type": "discontinued", "description": "x" * 2000},
+        ]
         for i, b in enumerate(bad):
             with self.assertRaises(ValidationError, msg=str(b)[:60]):
                 self.svc.submit_change(ANALYST, b, f"bad-{i}")
@@ -29,7 +48,11 @@ class ServiceTests(unittest.TestCase):
 
     def test_viewer_cannot_submit_or_investigate(self):
         with self.assertRaises(PermissionDenied):
-            self.svc.submit_change(VIEWER, {"component_id": "CMP-104", "change_type": "discontinued", "description": "valid text"}, "v1")
+            self.svc.submit_change(
+                VIEWER,
+                {"component_id": "CMP-104", "change_type": "discontinued", "description": "valid text"},
+                "v1",
+            )
         ch = submit(self.svc)
         with self.assertRaises(PermissionDenied):
             self.svc.investigate(VIEWER, ch["change_id"], "baseline")
@@ -58,6 +81,7 @@ class ServiceTests(unittest.TestCase):
     def test_daily_budget_blocks_hosted_runs_only(self):
         class Hosted(MockPolicyLLM):
             provider = "gemini"
+
         self.svc.llm_factory = lambda s, p, m: Hosted()
         self.svc.settings.max_agent_runs_per_day = 1
         ch = submit(self.svc)
@@ -65,6 +89,30 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(BudgetExceeded):
             self.svc.investigate(ANALYST, ch["change_id"], "agent")
         self.svc.investigate(ANALYST, ch["change_id"], "baseline")  # baseline is free
+
+    def test_an_unexpected_failure_never_leaves_a_run_running(self):
+        from changeguard.llm.base import LLMClient
+
+        class Boom(LLMClient):
+            provider, model = "mock", "boom"
+
+            def generate(self, system, messages, tools):
+                raise RuntimeError("secret-looking detail: sk-should-not-be-stored")
+
+        self.svc.llm_factory = lambda s, p, m: Boom()
+        ch = submit(self.svc)
+        with self.assertRaises(RuntimeError):
+            self.svc.investigate(ANALYST, ch["change_id"], "agent")
+        run = self.svc.list_runs(ch["change_id"])[0]
+        self.assertEqual((run["status"], run["stop_reason"]), ("failed", "internal_error"))
+        self.assertEqual(self.svc.get_change(ch["change_id"])["status"], "escalated")
+        events = [e for e in self.svc.audit_log(ch["change_id"]) if e["event_type"] == "run_failed"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["detail"], {"error_type": "RuntimeError"})  # class only, never the message
+        with self.svc.db.connect("reader") as r:
+            dump = str(r.query("SELECT * FROM audit_events")) + str(r.query("SELECT * FROM agent_runs"))
+        self.assertNotIn("sk-should-not-be-stored", dump)
+        self.assertEqual(self.svc.approvals.list_actions(ch["change_id"]), [])
 
     def test_reset_is_guarded(self):
         with self.assertRaises(PermissionDenied):

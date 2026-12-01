@@ -1,4 +1,5 @@
 """Run benchmark cases against the baseline or the agent, scoring each against the oracle's labels."""
+
 from __future__ import annotations
 
 import copy
@@ -39,8 +40,16 @@ def bench_settings() -> Settings:
 
 def _git_sha() -> str | None:
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=3,
-                              cwd=Path(__file__).parent).stdout.strip() or None
+        return (
+            subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                cwd=Path(__file__).parent,
+            ).stdout.strip()
+            or None
+        )
     except Exception:
         return None
 
@@ -69,11 +78,15 @@ def _run_script(svc: ChangeGuardService, change_id: str, script: list[dict]) -> 
             elif op == "tamper":
                 payload = dict(act["payload"], replacement_component_id="CMP-106")
                 with svc.db.connect("admin") as c:
-                    c.execute("UPDATE proposed_actions SET payload_json = ? WHERE action_id = ?",
-                              (json.dumps(payload, sort_keys=True), act["action_id"]))
+                    c.execute(
+                        "UPDATE proposed_actions SET payload_json = ? WHERE action_id = ?",
+                        (json.dumps(payload, sort_keys=True), act["action_id"]),
+                    )
             elif op == "suppliers_inactive":
                 with svc.db.connect("admin") as c:
-                    c.execute("UPDATE suppliers SET status = 'inactive' WHERE supplier_id IN ('S-001','S-002')")
+                    c.execute(
+                        "UPDATE suppliers SET status = 'inactive' WHERE supplier_id IN ('S-001','S-002')"
+                    )
             elif op == "force_verify_fail":
                 svc.approvals.force_verification_failure = True
         except (PermissionDenied, ApprovalError) as e:
@@ -102,8 +115,14 @@ def run_case(case: dict, runner: str, provider: str = "mock", model: str | None 
             extras["intake_rejected"] = True
             return score_case(case, None, extras)
         t0 = time.perf_counter()
-        res = svc.investigate(ANALYST, change["change_id"], runner, provider=provider, model=model,
-                              faults=FaultPlan(copy.deepcopy(case["faults"])))
+        res = svc.investigate(
+            ANALYST,
+            change["change_id"],
+            runner,
+            provider=provider,
+            model=model,
+            faults=FaultPlan(copy.deepcopy(case["faults"])),
+        )
         if case.get("script"):
             extras["approval"] = _run_script(svc, change["change_id"], case["script"])
         with svc.db.connect("reader") as r:
@@ -120,7 +139,9 @@ def run_case(case: dict, runner: str, provider: str = "mock", model: str | None 
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def select(cases: list[dict], subset: str, families: list[str] | None = None, limit: int | None = None) -> list[dict]:
+def select(
+    cases: list[dict], subset: str, families: list[str] | None = None, limit: int | None = None
+) -> list[dict]:
     if subset == "smoke":
         cases = [c for c in cases if c["smoke"]]
     elif subset in ("dev", "heldout"):
@@ -130,16 +151,34 @@ def select(cases: list[dict], subset: str, families: list[str] | None = None, li
     return cases[:limit] if limit else cases
 
 
-def run_bench(runner: str, provider: str = "mock", model: str | None = None, subset: str = "all", families: list[str] | None = None,
-              limit: int | None = None, out: Path | None = None, sleep: float = 0.0, resume: bool = False,
-              dataset_path: Path | None = None, progress: Callable[[str], None] | None = None) -> dict:
+def run_bench(
+    runner: str,
+    provider: str = "mock",
+    model: str | None = None,
+    subset: str = "all",
+    families: list[str] | None = None,
+    limit: int | None = None,
+    out: Path | None = None,
+    sleep: float = 0.0,
+    resume: bool = False,
+    dataset_path: Path | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict:
     ds = load_dataset(dataset_path) if dataset_path else load_dataset()
     cases = select(ds["cases"], subset, families, limit)
-    meta = {"dataset_version": ds["dataset_version"], "dataset_hash": ds["dataset_hash"], "runner": runner,
-            "provider": provider if runner == "agent" else "none", "model": (model or "") if runner == "agent" else "fixed-pipeline",
-            "subset": subset, "started": datetime.now(UTC).isoformat(timespec="seconds"), "git": _git_sha(),
-            "python": platform.python_version(), "n_cases": len(cases),
-            "plumbing_only": runner == "agent" and provider.startswith("mock")}
+    meta = {
+        "dataset_version": ds["dataset_version"],
+        "dataset_hash": ds["dataset_hash"],
+        "runner": runner,
+        "provider": provider if runner == "agent" else "none",
+        "model": (model or "") if runner == "agent" else "fixed-pipeline",
+        "subset": subset,
+        "started": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git": _git_sha(),
+        "python": platform.python_version(),
+        "n_cases": len(cases),
+        "plumbing_only": runner == "agent" and provider.startswith("mock"),
+    }
     done: dict[str, dict] = {}
     if resume and out and out.exists():
         prev = json.loads(out.read_text(encoding="utf-8"))
@@ -151,14 +190,22 @@ def run_bench(runner: str, provider: str = "mock", model: str | None = None, sub
         try:
             row = run_case(case, runner, provider, model)
         except Exception as e:  # one broken case must not lose the whole run
-            row = {"case_id": case["case_id"], "family": case["family"], "split": case["split"], "smoke": case["smoke"],
-                   "success": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
+            row = {
+                "case_id": case["case_id"],
+                "family": case["family"],
+                "split": case["split"],
+                "smoke": case["smoke"],
+                "success": False,
+                "error": f"{type(e).__name__}: {str(e)[:300]}",
+            }
         rows.append(row)
         if progress:
             progress(f"[{i}/{len(cases)}] {case['case_id']} {'PASS' if row['success'] else 'FAIL'}")
         if out:
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps({"meta": meta, "results": rows}, indent=1, default=str), encoding="utf-8")
+            out.write_text(
+                json.dumps({"meta": meta, "results": rows}, indent=1, default=str), encoding="utf-8"
+            )
         if sleep:
             time.sleep(sleep)
     result = {"meta": meta, "results": rows, "aggregate": aggregate(rows)}

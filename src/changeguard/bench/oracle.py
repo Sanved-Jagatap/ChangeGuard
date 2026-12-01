@@ -1,5 +1,6 @@
 """Ground-truth oracle. Deliberately a SEPARATE, naive implementation over plain Python data (no SQL, no
 shared code with the tools) so benchmark labels are not produced by the system under test."""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -7,7 +8,12 @@ from datetime import date
 
 from ..seed import SeedData
 
-BLOCKING = {"not_declared_alternate", "supplier_inactive", "lead_time_exceeds_constraint", "compliance_failed"}
+BLOCKING = {
+    "not_declared_alternate",
+    "supplier_inactive",
+    "lead_time_exceeds_constraint",
+    "compliance_failed",
+}
 
 
 def _parents(seed: SeedData):
@@ -56,8 +62,14 @@ def figures(seed: SeedData, cid: str, site: str | None = None) -> dict:
     inv = [r for r in seed.inventory if r["component_id"] == cid and (site is None or r["site_id"] == site)]
     avail = None if not inv else sum(max(0, r["on_hand"] - r["reserved"]) for r in inv)
     shortage = None if (exposure is None or avail is None) else max(0, exposure - avail)
-    return {"affected_ids": sorted(ids), "affected_count": len(ids), "exposure_units": exposure,
-            "available_units": avail, "shortage_units": shortage, "unplanned": sorted(unplanned)}
+    return {
+        "affected_ids": sorted(ids),
+        "affected_count": len(ids),
+        "exposure_units": exposure,
+        "available_units": avail,
+        "shortage_units": shortage,
+        "unplanned": sorted(unplanned),
+    }
 
 
 def evaluate(seed: SeedData, cid: str, cand: str, market: str | None, max_lead: int | None, as_of: str):
@@ -86,7 +98,11 @@ def evaluate(seed: SeedData, cid: str, cand: str, market: str | None, max_lead: 
         reasons.add("compliance_not_checked")
     ref = date.fromisoformat(as_of)
     for rq in reqs:
-        recs = [r for r in seed.records if r["component_id"] == cand and r["requirement_id"] == rq["requirement_id"]]
+        recs = [
+            r
+            for r in seed.records
+            if r["component_id"] == cand and r["requirement_id"] == rq["requirement_id"]
+        ]
         if not recs:
             reasons.add("compliance_not_checked")
             continue
@@ -110,10 +126,16 @@ def evaluate(seed: SeedData, cid: str, cand: str, market: str | None, max_lead: 
     return elig, sorted(reasons), best
 
 
-def analyse(seed: SeedData, cid: str, market: str | None, max_lead: int | None, site: str | None, as_of: str) -> dict:
+def analyse(
+    seed: SeedData, cid: str, market: str | None, max_lead: int | None, site: str | None, as_of: str
+) -> dict:
     fig = figures(seed, cid, site)
     cands = [a[1] for a in seed.alternates if a[0] == cid]
     ev = {c: evaluate(seed, cid, c, market, max_lead, as_of) for c in cands}
     eligible = {c: v[2] for c, v in ev.items() if v[0] == "eligible_for_review"}
-    return {"figures": fig, "candidates": {c: {"eligibility": v[0], "reasons": v[1], "lead": v[2]} for c, v in ev.items()},
-            "eligible": sorted(eligible), "ineligible": sorted(c for c in cands if c not in eligible)}
+    return {
+        "figures": fig,
+        "candidates": {c: {"eligibility": v[0], "reasons": v[1], "lead": v[2]} for c, v in ev.items()},
+        "eligible": sorted(eligible),
+        "ineligible": sorted(c for c in cands if c not in eligible),
+    }

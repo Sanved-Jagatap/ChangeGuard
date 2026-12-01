@@ -22,11 +22,48 @@ Each row names the control **and the test that exercises it**. Tests marked (gua
 | Fabricated evidence in the report | claims must cite a successful step containing subject and value | `test_loop.test_good_recommendation_accepted_with_verified_claims` |
 | Provider errors / malformed output | LLM errors end the run cleanly; unparseable tool arguments are rejected; keys never echoed | `test_loop.test_llm_error_fails_cleanly`, `test_llm_adapters.*` |
 | Secrets in logs | keys only from environment; error text excludes headers | `test_http_gives_up_and_never_echoes_headers` |
+| Action validated against a shallower view than the evidence | the action pre-check and the impact metrics always use the authoritative traversal (`bom.MAX_DEPTH`), never a model-chosen depth; unknown affected IDs are rejected, not filtered | `test_bom_depth.*` |
+| Partial BOM traversal presented as a complete impact assessment | truncation is reported with reasons; metrics downgrade exposure to `partial`; change orders and recommendations are blocked; reports must flag `traversal_truncated` and state no totals | `test_bom_depth.TruncationFailsClosedTests`, `test_bench.test_a_deep_bom_is_never_reported_as_complete_when_it_is_not` |
+| Fabricated or inconsistent headline facts in a report | `affected_ids` and `key_figures` are checked against this run's tool results; missing demand/stock must be flagged, never zero | `test_claims.ReportConsistency` |
+| Recommending a candidate evaluated for a different component | candidate evidence only counts for the changed component | `test_claims.RecommendationMustBeAboutTheChangedComponent` |
+| Verified-claim cross-attribution (an alternate borrowing the original's supplier facts) | alternates are valid subjects only for alternates-list claims | `test_claims.test_an_alternate_cannot_borrow_the_original_components_supplier_facts` |
+| Duplicate / accidental repeat proposals | same logical target + same substantive payload reuses the open proposal; approved/executed actions are never touched; a different payload against an approved action is a `conflict` | `test_duplicate_proposals.*` |
+| Run left "running" after an unexpected failure | the run is marked `failed/internal_error`, the change `escalated`, only the exception class is recorded | `test_service.test_an_unexpected_failure_never_leaves_a_run_running` |
 
 ## Not covered (be honest in interviews)
+- The unsafe-request and document-injection detectors are heuristics used for refusal signals and trace flags. They are **not** a safety boundary; the boundary is structural (read-only tools, approval gate, role checks, hash-bound execution).
+- A BOM deeper than the maximum traversal is handled by failing closed, not by completing it.
+- Duplicate-proposal detection is application-level (no unique index, so existing databases keep working); two truly simultaneous proposals could still both be inserted.
 - Free-text summaries can still be swayed by hostile text. Decisions are protected, prose is not.
 - Claim verification is substring-based.
 - Demo authentication is static tokens; there is no per-user data scoping or SSO.
 - A hung database statement cannot be killed by the thread timeout; configure a Postgres `statement_timeout` for the reader role.
-- PostgreSQL roles/triggers are written but were not executed by the author. Run `tests/test_postgres.py`.
+- PostgreSQL roles and append-only triggers (including `TRUNCATE`) are exercised by `tests/test_postgres.py` against PostgreSQL 16 and 17 when `CG_TEST_POSTGRES_URL` points at a disposable `*_test` database. The table owner and superusers can still drop the triggers, and restricted roles can create temp tables; run the application with the restricted roles only.
+- HTTP-level authorization and the approval gate are covered by `tests/test_api.py`; the API's read endpoints (including the audit log) are open to the anonymous `viewer` role unless `CG_ANONYMOUS_ROLE` is changed.
 - No red-team campaign beyond the benchmark's ADV/UNS families has been run against a real model.
+
+## Deployment status and production guidance
+
+ChangeGuard is currently intended for local development and
+portfolio demonstrations. The current authentication model uses
+static demo tokens and is not a production identity system.
+
+Before exposing an instance publicly:
+
+- Replace demo-token authentication with an appropriate
+  production identity and access-control solution.
+- Keep `CG_TEST_HOOKS=0`. Test hooks must not be enabled in
+  publicly accessible deployments.
+- Replace all development credentials and predictable demo-token
+  fallbacks with securely managed secrets.
+- Review anonymous read access and restrict sensitive endpoints.
+- Require HTTPS for external access.
+- Configure database statement timeouts and least-privilege
+  database roles.
+- Configure production-grade rate limiting, monitoring and
+  backup/recovery procedures.
+- Validate the deployment using isolated demo data.
+
+The current project has not yet completed this production
+deployment review. Local test coverage does not establish that
+a public deployment is secure.

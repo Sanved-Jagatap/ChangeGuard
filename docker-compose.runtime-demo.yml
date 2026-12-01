@@ -1,0 +1,30 @@
+services:
+  db-init:
+    image: postgres:16
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: cg_admin_dev
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if psql -h db -U cg_admin -d postgres -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname = 'changeguard_runtime_demo'" | grep -q 1; then
+          echo "Database changeguard_runtime_demo already exists"
+        else
+          psql -h db -U cg_admin -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE changeguard_runtime_demo"
+        fi
+    restart: "no"
+
+  api:
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      CG_DATABASE_URL: "postgresql://cg_admin:cg_admin_dev@db:5432/changeguard_runtime_demo"
+      CG_DATABASE_URL_READER: "postgresql://cg_reader:cg_reader_dev@db:5432/changeguard_runtime_demo"
+      CG_DATABASE_URL_RECORDER: "postgresql://cg_recorder:cg_recorder_dev@db:5432/changeguard_runtime_demo"
+      CG_DATABASE_URL_SANDBOX: "postgresql://cg_sandbox:cg_sandbox_dev@db:5432/changeguard_runtime_demo"
+      CG_ALLOW_RESET: "0"

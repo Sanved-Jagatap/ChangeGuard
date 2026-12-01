@@ -26,9 +26,21 @@ def make_service(seed: SeedData | None = None, **settings_kw) -> ChangeGuardServ
     return svc
 
 
-def submit(svc, component="CMP-104", market="EU", description="Supplier end-of-life notice received", key=None,
-           constraints=None, change_type="discontinued"):
-    body = {"component_id": component, "change_type": change_type, "description": description, "target_market": market}
+def submit(
+    svc,
+    component="CMP-104",
+    market="EU",
+    description="Supplier end-of-life notice received",
+    key=None,
+    constraints=None,
+    change_type="discontinued",
+):
+    body = {
+        "component_id": component,
+        "change_type": change_type,
+        "description": description,
+        "target_market": market,
+    }
     if constraints:
         body["constraints"] = constraints
     return svc.submit_change(ANALYST, body, key or f"k-{component}-{market}-{abs(hash(description))}")

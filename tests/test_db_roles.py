@@ -29,12 +29,16 @@ class RoleTests(unittest.TestCase):
     def test_sandbox_writer_is_narrow(self):
         self.denied("sandbox_writer", "DELETE FROM inventory")
         self.denied("sandbox_writer", "UPDATE components SET description = 'x'")
-        self.denied("sandbox_writer", "INSERT INTO approvals VALUES ('a','b','c','approved','r','reviewer',NULL,'t')")
+        self.denied(
+            "sandbox_writer", "INSERT INTO approvals VALUES ('a','b','c','approved','r','reviewer',NULL,'t')"
+        )
         self.denied("sandbox_writer", "DROP TABLE inventory")
 
     def test_audit_is_append_only_even_for_admin(self):
         with self.db.connect("recorder") as c:
-            c.execute("INSERT INTO audit_events(ts, actor, event_type, detail_json) VALUES ('t','a','e','{}')")
+            c.execute(
+                "INSERT INTO audit_events(ts, actor, event_type, detail_json) VALUES ('t','a','e','{}')"
+            )
         with self.db.connect("admin") as c:
             with self.assertRaises(sqlite3.Error):
                 c.execute("UPDATE audit_events SET actor = 'evil'")
@@ -43,6 +47,7 @@ class RoleTests(unittest.TestCase):
 
     def test_approvals_are_immutable(self):
         from tests.helpers import REVIEWER, submit
+
         ch = submit(self.svc)
         self.svc.investigate(REVIEWER, ch["change_id"], "baseline")
         act = self.svc.approvals.list_actions(ch["change_id"])[0]

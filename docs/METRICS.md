@@ -4,7 +4,7 @@ All numbers shown to users come from `domain/metrics.py`. The model may quote th
 
 | Metric | Definition | Unavailable when |
 |---|---|---|
-| affected_count | distinct ancestors (assemblies + products) of the component in the BOM, within `depth_limit` (default 8, max 12). `truncated=true` is reported if the limit cut paths | component unknown |
+| affected_count | distinct ancestors (assemblies + products) of the component in the BOM, found by where-used. `get_bom_impact` searches 8 levels by default (max 12) and reports `truncated` + `truncation_reasons`; **metrics and action validation always search the maximum depth (12)**, never a depth the model chose. If even that is cut short (`traversal.truncated`), exposure is downgraded to `partial`, totals are not stated, and recommendations and change orders are blocked | component unknown |
 | qty_per_unit | for a top-level item (no parents): sum over every BOM path of the product of `qty_per` along the path | |
 | exposure_units | sum over top-level items of `planned_units` (optionally one site) x `qty_per_unit` over the demand-plan horizon (90 days in the seed) | status `partial` = some top-level items have no demand rows, so the number is a lower bound; `unavailable` = none have |
 | available_units | sum over sites of `max(0, on_hand - reserved)` | no inventory rows (reported as unavailable, never as 0) |

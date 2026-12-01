@@ -12,6 +12,7 @@ statement authorizer that allow-lists (table, operation) pairs and denies all DD
 PostgreSQL: separate login roles with GRANTs (see migrations/postgres_roles.sql).
 SQL in this code base uses `?` placeholders and portable syntax; the Postgres adapter converts them.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -22,6 +23,20 @@ from pathlib import Path
 from typing import Any
 
 ROLES = ("admin", "reader", "recorder", "sandbox_writer")
+
+
+def integrity_error_types() -> tuple[type[BaseException], ...]:
+    """Constraint-violation exception types for the installed backends (sqlite3 always, psycopg if present)."""
+    types: list[type[BaseException]] = [sqlite3.IntegrityError]
+    try:
+        import psycopg
+
+        types.append(psycopg.IntegrityError)
+    except ImportError:  # pragma: no cover
+        pass
+    return tuple(types)
+
+
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 _INSERT, _UPDATE, _DELETE = sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE
@@ -171,8 +186,13 @@ class Database:
     def _connect_sqlite(self, role: str) -> Conn:
         path = self.sqlite_path
         if role == "reader":
-            raw = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True,
-                                  isolation_level=None, timeout=15, check_same_thread=False)
+            raw = sqlite3.connect(
+                Path(path).resolve().as_uri() + "?mode=ro",
+                uri=True,
+                isolation_level=None,
+                timeout=15,
+                check_same_thread=False,
+            )
             raw.execute("PRAGMA query_only=ON")
         else:
             if role == "admin":
@@ -217,8 +237,9 @@ class Database:
                     continue
                 sql = f.read_text(encoding="utf-8").replace("{{AUTOINC_PK}}", autoinc)
                 conn.executescript(sql)
-                conn.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-                             (f.stem, utcnow()))
+                conn.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)", (f.stem, utcnow())
+                )
                 applied.append(f.stem)
         return applied
 
@@ -227,8 +248,11 @@ class Database:
         if self.dialect != "postgres":
             return
         sql = (MIGRATIONS_DIR / "postgres_roles.sql").read_text(encoding="utf-8")
-        for key, placeholder in (("reader", "{{READER_PW}}"), ("recorder", "{{RECORDER_PW}}"),
-                                 ("sandbox", "{{SANDBOX_PW}}")):
+        for key, placeholder in (
+            ("reader", "{{READER_PW}}"),
+            ("recorder", "{{RECORDER_PW}}"),
+            ("sandbox", "{{SANDBOX_PW}}"),
+        ):
             pw = passwords[key]
             if not pw.isalnum() and not all(c.isalnum() or c in "_-" for c in pw):
                 raise ValueError("role passwords may contain only letters, digits, _ and -")

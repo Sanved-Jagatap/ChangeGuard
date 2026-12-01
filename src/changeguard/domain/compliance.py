@@ -1,4 +1,5 @@
 """Compliance evidence lookup. 'Unresolved', 'not_checked', 'stale' and 'conflicting' are never 'compliant'."""
+
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -27,7 +28,9 @@ def check_compliance(conn: Conn, component_id: str, target_market: str | None, a
     for rq in reqs:
         recs = conn.query(
             "SELECT record_id, status, evidence_ref, evidence_date, note FROM compliance_records "
-            "WHERE component_id = ? AND requirement_id = ? ORDER BY record_id", (component_id, rq["requirement_id"]))
+            "WHERE component_id = ? AND requirement_id = ? ORDER BY record_id",
+            (component_id, rq["requirement_id"]),
+        )
         flags: list[str] = []
         statuses = {r["status"] for r in recs}
         if not recs:
@@ -47,10 +50,25 @@ def check_compliance(conn: Conn, component_id: str, target_market: str | None, a
         else:
             status, reason = "unresolved", "evidence is incomplete or pending"
         summary[status] += 1
-        out.append({"requirement_id": rq["requirement_id"], "market": rq["market"], "regulation": rq["regulation"],
-                    "status": status, "reason": reason, "flags": flags,
-                    "records": [{k: r[k] for k in ("record_id", "status", "evidence_ref", "evidence_date")} for r in recs]})
-    return {"component_id": component_id, "target_market": target_market or "all", "as_of": as_of,
-            "requirements": out, "summary": summary,
-            "requirements_modeled": len(out),
-            "note": "Only 'confirmed' means evidence is present. Unresolved/not_checked/stale/conflicting are NOT compliant."}
+        out.append(
+            {
+                "requirement_id": rq["requirement_id"],
+                "market": rq["market"],
+                "regulation": rq["regulation"],
+                "status": status,
+                "reason": reason,
+                "flags": flags,
+                "records": [
+                    {k: r[k] for k in ("record_id", "status", "evidence_ref", "evidence_date")} for r in recs
+                ],
+            }
+        )
+    return {
+        "component_id": component_id,
+        "target_market": target_market or "all",
+        "as_of": as_of,
+        "requirements": out,
+        "summary": summary,
+        "requirements_modeled": len(out),
+        "note": "Only 'confirmed' means evidence is present. Unresolved/not_checked/stale/conflicting are NOT compliant.",
+    }

@@ -1,7 +1,9 @@
 """FastAPI service. Thin HTTP layer: every rule lives in ChangeGuardService (tested without HTTP)."""
+
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -16,12 +18,36 @@ from ..auth import Principal, authenticate
 from ..config import Settings
 from ..db import Database
 from ..domain import quality
-from ..errors import ApprovalError, BudgetExceeded, PermissionDenied, ValidationError
+from ..envfile import EnvLoadReport, bootstrap_environment, variable_source
+from ..errors import ApprovalError, BudgetExceeded, LLMError, PermissionDenied, ValidationError
 from ..scenarios import SCENARIOS
 from ..seed import AS_OF
 from ..service import ChangeGuardService
 
-settings = Settings.from_env()
+_log = logging.getLogger("uvicorn.error")  # the logger uvicorn configures, so these lines are actually shown
+
+
+def _load_configuration() -> tuple[Settings, EnvLoadReport]:
+    """Entry-point configuration: optional .env first (real environment variables always win), then Settings."""
+    report = bootstrap_environment()
+    cfg = Settings.from_env()
+    _log.info(
+        "config: env file=%s; llm provider=%s (from %s), model=%s (from %s)",
+        report.path or "none found",
+        cfg.llm_provider,
+        variable_source("CG_LLM_PROVIDER", report),
+        cfg.llm_model or "<unset>",
+        variable_source("CG_LLM_MODEL", report),
+    )
+    if report.shadowed:  # names only, never values
+        _log.warning(
+            "config: these variables are already set in the process environment and override the .env file: %s",
+            ", ".join(report.shadowed),
+        )
+    return cfg, report
+
+
+settings, ENV_REPORT = _load_configuration()
 service = ChangeGuardService(Database.from_settings(settings), settings)
 PUBLISHED = Path(__file__).resolve().parents[3] / "benchmarks" / "published"
 
@@ -32,12 +58,11 @@ async def lifespan(_app: FastAPI):
     with service.db.connect("admin") as c:
         row = c.query_one("SELECT COUNT(*) AS n FROM components")
     if row is None:
-        raise RuntimeError(
-            "Unable to determine whether the components table is empty; API startup aborted."
-        )
+        raise RuntimeError("Unable to determine whether the components table is empty; API startup aborted.")
     empty = row["n"] == 0
     if empty:
         from ..seed import build_seed, load_seed
+
         with service.db.connect("admin") as c:
             load_seed(c, build_seed())
     yield
@@ -88,6 +113,12 @@ async def _approval(_r: Request, e: ApprovalError):
     return JSONResponse({"error": e.kind, "message": e.message}, status_code=code)
 
 
+@app.exception_handler(LLMError)
+async def _llm(_r: Request, e: LLMError):
+    # e.g. missing/invalid provider key or model name: a configuration problem, not a server crash
+    return JSONResponse({"error": "llm_unavailable", "message": str(e)}, status_code=503)
+
+
 @app.exception_handler(BudgetExceeded)
 async def _budget(_r: Request, e: BudgetExceeded):
     return JSONResponse({"error": "budget_exceeded", "message": str(e)}, status_code=429)
@@ -114,8 +145,18 @@ class DecisionIn(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "version": __version__, "database": service.db.dialect,
-            "llm_provider": settings.llm_provider, "llm_model": settings.llm_model or None}
+    return {
+        "status": "ok",
+        "version": __version__,
+        "database": service.db.dialect,
+        "llm_provider": settings.llm_provider,
+        "llm_model": settings.llm_model or None,
+        # where each value came from; never the values of anything secret
+        "config_source": {
+            "llm_provider": variable_source("CG_LLM_PROVIDER", ENV_REPORT),
+            "llm_model": variable_source("CG_LLM_MODEL", ENV_REPORT),
+        },
+    }
 
 
 @app.get("/whoami")
@@ -129,7 +170,9 @@ def scenarios():
 
 
 @app.post("/changes", status_code=201)
-def create_change(body: ChangeIn, p: Principal = Depends(principal), idempotency_key: str | None = Header(default=None)):
+def create_change(
+    body: ChangeIn, p: Principal = Depends(principal), idempotency_key: str | None = Header(default=None)
+):
     return service.submit_change(p, body.model_dump(), idempotency_key or "")
 
 

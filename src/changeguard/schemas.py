@@ -3,6 +3,7 @@
 Only the subset we need is supported: object/array/string/integer/number/boolean/null,
 required, enum, pattern, min/max, additionalProperties=false. Unknown fields are rejected.
 """
+
 from __future__ import annotations
 
 import re

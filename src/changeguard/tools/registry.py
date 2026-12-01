@@ -1,4 +1,5 @@
 """Tool registry: schema validation, permissions, timeouts, fault injection, result-shape checks."""
+
 from __future__ import annotations
 
 import time
@@ -108,8 +109,13 @@ class ToolRegistry:
             raise ToolError("empty_response", "tool returned an empty result")
         return result
 
-    def call_with_retry(self, name: str, args: dict, ctx: ToolContext,
-                        on_attempt: Callable[[int, str, Any, ToolError | None, int], None] | None = None) -> tuple[bool, dict, int]:
+    def call_with_retry(
+        self,
+        name: str,
+        args: dict,
+        ctx: ToolContext,
+        on_attempt: Callable[[int, str, Any, ToolError | None, int], None] | None = None,
+    ) -> tuple[bool, dict, int]:
         """Retry retryable failures up to settings.max_retries_per_tool. Returns (ok, data_or_error_dict, attempts)."""
         attempts = 0
         max_attempts = 1 + max(0, self.settings.max_retries_per_tool)
@@ -128,7 +134,14 @@ class ToolRegistry:
                 if on_attempt:
                     on_attempt(attempts, "error" if final else "retry", None, e, ms)
                 if final:
-                    err = e if not e.retryable else ToolError("retry_limit_exceeded", f"{e.kind} persisted after {attempts} attempts: {e.message}")
+                    err = (
+                        e
+                        if not e.retryable
+                        else ToolError(
+                            "retry_limit_exceeded",
+                            f"{e.kind} persisted after {attempts} attempts: {e.message}",
+                        )
+                    )
                     return False, err.to_dict(), attempts
                 if self.settings.retry_backoff_seconds:
                     time.sleep(self.settings.retry_backoff_seconds * attempts)

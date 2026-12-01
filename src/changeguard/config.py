@@ -1,4 +1,5 @@
 """Settings from environment variables. Secrets never have defaults."""
+
 from __future__ import annotations
 
 import json

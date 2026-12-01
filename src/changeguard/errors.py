@@ -1,4 +1,5 @@
 """Error taxonomy. Failure kinds are distinct so they can be handled and scored differently."""
+
 from __future__ import annotations
 
 RETRYABLE_KINDS = frozenset({"timeout", "temporary_db", "empty_response", "malformed_result"})

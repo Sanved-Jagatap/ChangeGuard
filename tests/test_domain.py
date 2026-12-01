@@ -15,15 +15,20 @@ class DomainTests(unittest.TestCase):
 
     def test_where_used_multilevel_quantities(self):
         res = bom.where_used(self.r, "CMP-104")
-        self.assertEqual(res["affected_ids"], ["ASM-DRV1", "ASM-MCB1", "ASM-PWR1", "ASM-PWR2", "PRD-EB100", "PRD-EB200", "PRD-SP01"])
+        self.assertEqual(
+            res["affected_ids"],
+            ["ASM-DRV1", "ASM-MCB1", "ASM-PWR1", "ASM-PWR2", "PRD-EB100", "PRD-EB200", "PRD-SP01"],
+        )
         per = {t["product_id"]: t["qty_per_unit"] for t in res["top_level"]}
         self.assertEqual(per, {"PRD-EB100": 3, "PRD-EB200": 6, "PRD-SP01": 3})
         self.assertEqual(res["counts"], {"assemblies": 4, "products": 3, "total": 7})
 
     def test_shared_part_has_wide_impact(self):
         res = bom.where_used(self.r, "CMP-410")
-        self.assertEqual({t["product_id"]: t["qty_per_unit"] for t in res["top_level"]},
-                         {"PRD-CH10": 1, "PRD-EB100": 4, "PRD-EB200": 7, "PRD-SP01": 2})
+        self.assertEqual(
+            {t["product_id"]: t["qty_per_unit"] for t in res["top_level"]},
+            {"PRD-CH10": 1, "PRD-EB100": 4, "PRD-EB200": 7, "PRD-SP01": 2},
+        )
 
     def test_depth_limit_truncates(self):
         res = bom.where_used(self.r, "CMP-104", depth_limit=2)
@@ -53,28 +58,54 @@ class DomainTests(unittest.TestCase):
         self.assertIsNone(none["totals"])
 
     def test_compliance_statuses(self):
-        c = {x["requirement_id"]: x for x in compliance.check_compliance(self.r, "CMP-105", "EU", AS_OF)["requirements"]}
+        c = {
+            x["requirement_id"]: x
+            for x in compliance.check_compliance(self.r, "CMP-105", "EU", AS_OF)["requirements"]
+        }
         self.assertEqual(c["REQ-EU-ROHS"]["status"], "confirmed")
         self.assertEqual(c["REQ-EU-REACH"]["status"], "unresolved")
-        us = {x["requirement_id"]: x for x in compliance.check_compliance(self.r, "CMP-105", "US", AS_OF)["requirements"]}
+        us = {
+            x["requirement_id"]: x
+            for x in compliance.check_compliance(self.r, "CMP-105", "US", AS_OF)["requirements"]
+        }
         self.assertEqual(us["REQ-US-P65"]["status"], "unresolved")
         self.assertIn("stale_evidence", us["REQ-US-P65"]["flags"])
-        conf = {x["requirement_id"]: x for x in compliance.check_compliance(self.r, "CMP-212", "EU", AS_OF)["requirements"]}
+        conf = {
+            x["requirement_id"]: x
+            for x in compliance.check_compliance(self.r, "CMP-212", "EU", AS_OF)["requirements"]
+        }
         self.assertIn("conflicting_records", conf["REQ-EU-ROHS"]["flags"])
-        nc = {x["requirement_id"]: x for x in compliance.check_compliance(self.r, "CMP-411", "EU", AS_OF)["requirements"]}
+        nc = {
+            x["requirement_id"]: x
+            for x in compliance.check_compliance(self.r, "CMP-411", "EU", AS_OF)["requirements"]
+        }
         self.assertEqual(nc["REQ-EU-REACH"]["status"], "not_checked")
-        failed = {x["requirement_id"]: x for x in compliance.check_compliance(self.r, "CMP-106", "EU", AS_OF)["requirements"]}
+        failed = {
+            x["requirement_id"]: x
+            for x in compliance.check_compliance(self.r, "CMP-106", "EU", AS_OF)["requirements"]
+        }
         self.assertEqual(failed["REQ-EU-ROHS"]["status"], "failed")
 
     def test_metrics_cmp104(self):
         m = metrics.impact_metrics(self.r, "CMP-104", None, "EU", None, None, AS_OF)
-        self.assertEqual((m["exposure"]["units"], m["inventory"]["available_units"], m["shortage_units"]), (3600, 1400, 2200))
+        self.assertEqual(
+            (m["exposure"]["units"], m["inventory"]["available_units"], m["shortage_units"]),
+            (3600, 1400, 2200),
+        )
         self.assertEqual(m["coverage_ratio"], 0.3889)
 
     def test_metrics_other_components(self):
-        for cid, exp, avail, short in (("CMP-310", 2250, 1000, 1250), ("CMP-410", 4800, 14000, 0), ("CMP-510", 2100, 1000, 1100)):
+        for cid, exp, avail, short in (
+            ("CMP-310", 2250, 1000, 1250),
+            ("CMP-410", 4800, 14000, 0),
+            ("CMP-510", 2100, 1000, 1100),
+        ):
             m = metrics.impact_metrics(self.r, cid, None, None, None, None, AS_OF)
-            self.assertEqual((m["exposure"]["units"], m["inventory"]["available_units"], m["shortage_units"]), (exp, avail, short), cid)
+            self.assertEqual(
+                (m["exposure"]["units"], m["inventory"]["available_units"], m["shortage_units"]),
+                (exp, avail, short),
+                cid,
+            )
 
     def test_site_filter(self):
         m = metrics.impact_metrics(self.r, "CMP-104", None, "EU", None, "SITE-NORTH", AS_OF)
@@ -83,10 +114,14 @@ class DomainTests(unittest.TestCase):
 
     def test_candidate_matrix(self):
         expected = {
-            ("CMP-105", "EU"): "insufficient_evidence", ("CMP-105", "US"): "insufficient_evidence",
-            ("CMP-106", "EU"): "blocked", ("CMP-106", "US"): "eligible_for_review",
-            ("CMP-107", "EU"): "insufficient_evidence", ("CMP-108", "EU"): "blocked",
-            ("CMP-109", "EU"): "eligible_for_review", ("CMP-109", "US"): "eligible_for_review",
+            ("CMP-105", "EU"): "insufficient_evidence",
+            ("CMP-105", "US"): "insufficient_evidence",
+            ("CMP-106", "EU"): "blocked",
+            ("CMP-106", "US"): "eligible_for_review",
+            ("CMP-107", "EU"): "insufficient_evidence",
+            ("CMP-108", "EU"): "blocked",
+            ("CMP-109", "EU"): "eligible_for_review",
+            ("CMP-109", "US"): "eligible_for_review",
         }
         for (cand, mk), want in expected.items():
             got = metrics.evaluate_candidate(self.r, "CMP-104", cand, mk, None, AS_OF)["eligibility"]
@@ -119,6 +154,15 @@ class DomainTests(unittest.TestCase):
         clean = docs.search_documents(self.r, "connector derating")
         self.assertFalse(any(d["flags"] for d in clean["results"]))
 
+    def test_docs_exact_document_id_lookup(self):
+        result = docs.search_documents(self.r, "DOC-005")
+        self.assertTrue(result["results"])
+        self.assertEqual(result["results"][0]["doc_id"], "DOC-005")
+        self.assertTrue(result["results"][0]["flags"])
+        self.assertEqual(
+            result["results"][0]["trust"],
+            "untrusted_reference_text",
+        )
 
     def test_docs_filter_unrelated_component_documents(self):
         cmp104 = docs.search_documents(self.r, "CMP-104 end-of-life notice")

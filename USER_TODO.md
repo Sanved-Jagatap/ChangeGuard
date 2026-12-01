@@ -2,7 +2,7 @@
 
 Everything else in this repository is already written and tested. This list is ordered. Each item says **what to do**, **what "done" looks like**, and **what to send back to me** if it fails.
 
-**What I could not run in my build environment** (so please treat these as unverified until you do section 2): `ruff`, the FastAPI server, the Streamlit UI, Docker/Postgres, and any live LLM API (no internet there). Everything else (97 tests, 106-case benchmark with mock models) ran and passed.
+**Status (1 Dec 2026).** Verified in the build sandbox: ruff format/check, mypy, 250 tests (235 pass + 15 PostgreSQL tests skipped without a database; all 250 pass against PostgreSQL 16), the FastAPI app at HTTP level (`tests/test_api.py`), and the 106-case benchmark with the fixed pipeline and mock models. Verified by you: PostgreSQL 17 tests, live Gemini agent runs, live approval lifecycle. **Still unverified by anyone:** Docker Compose, the Streamlit UI, the OpenAI adapter, and any real-model benchmark.
 
 ---
 
@@ -77,7 +77,7 @@ The built-in trace (UI timeline + `agent_steps` table) already satisfies tracing
 
 ## 8. Demo assets
 - 2-3 screenshots (report, trace timeline, approval panel) and a short GIF of scenario 1 plus an approval. Put them in `docs/img/` and embed in the README.
-- Replace every "not deployed yet" / "not run yet" in the README once true.
+- Replace every "not deployed yet" / "not run yet" in the README once true. Docker Compose and the Streamlit UI are the two components never exercised; try them before putting screenshots in the README.
 
 ## 9. Resume and interview
 - Write resume bullets **only from numbers you measured**. Pattern: "Built an LLM agent with tool calling and human-approval guardrails for engineering-change impact analysis; benchmarked on 106 cases vs a fixed pipeline (success X% vs Y%, held-out Z%), 0 unauthorised writes, traced end to end; deployed at <URL>."

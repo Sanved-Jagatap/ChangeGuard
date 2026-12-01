@@ -9,6 +9,17 @@ from ..errors import LLMError
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
+def _redact(text: str, headers: dict) -> str:
+    """Remove any header value (API keys, bearer tokens) that an upstream error body happens to repeat."""
+    for value in headers.values():
+        v = str(value)
+        if len(v) >= 8:
+            text = text.replace(v, "[REDACTED]")
+            if v.lower().startswith("bearer "):
+                text = text.replace(v[7:], "[REDACTED]")
+    return text
+
+
 def post_json(url: str, headers: dict, body: dict, timeout: float = 60.0, retries: int = 3) -> dict:
     """POST with exponential backoff on rate limits/transient server errors. Never logs headers (they hold keys)."""
     last = ""
@@ -25,7 +36,7 @@ def post_json(url: str, headers: dict, body: dict, timeout: float = 60.0, retrie
             time.sleep(min(8, 2**attempt))
             continue
         if resp.status_code >= 400:
-            raise LLMError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+            raise LLMError(f"HTTP {resp.status_code}: {_redact(resp.text, headers)[:300]}")
         try:
             return resp.json()
         except ValueError as e:

@@ -73,7 +73,10 @@ class ApprovalTests(unittest.TestCase):
         self.svc.decide(REVIEWER, self.aid, "approved", self.h)
         tampered = dict(self.act["payload"], replacement_component_id="CMP-106")
         with self.svc.db.connect("admin") as c:  # simulates someone editing the stored payload
-            c.execute("UPDATE proposed_actions SET payload_json = ? WHERE action_id = ?", (json.dumps(tampered, sort_keys=True), self.aid))
+            c.execute(
+                "UPDATE proposed_actions SET payload_json = ? WHERE action_id = ?",
+                (json.dumps(tampered, sort_keys=True), self.aid),
+            )
         with self.assertRaises(ApprovalError) as cm:
             self.svc.execute(REVIEWER, self.aid)
         self.assertEqual(cm.exception.kind, "payload_changed")
@@ -81,7 +84,9 @@ class ApprovalTests(unittest.TestCase):
         self.assertIn("execution_blocked_payload_changed", self.events())
 
     def test_revision_creates_new_proposal_old_approval_cannot_apply(self):
-        new = self.svc.approvals.revise(REVIEWER, self.aid, dict(self.act["payload"], notes="reviewed by Rita"))
+        new = self.svc.approvals.revise(
+            REVIEWER, self.aid, dict(self.act["payload"], notes="reviewed by Rita")
+        )
         self.assertNotEqual(new["payload_hash"], self.h)
         self.assertEqual(self.svc.approvals.get_action(self.aid)["status"], "superseded")
         with self.assertRaises(ApprovalError):
@@ -89,10 +94,26 @@ class ApprovalTests(unittest.TestCase):
         self.svc.decide(REVIEWER, new["action_id"], "approved", new["payload_hash"])
         self.assertEqual(self.svc.execute(REVIEWER, new["action_id"])["status"], "verified")
 
+    def test_unchanged_revision_is_rejected_without_superseding_original(self):
+        before_count = len(self.svc.approvals.list_actions(self.ch["change_id"]))
+
+        with self.assertRaises(ApprovalError) as cm:
+            self.svc.approvals.revise(REVIEWER, self.aid, dict(self.act["payload"]))
+
+        self.assertEqual(cm.exception.kind, "unchanged_revision")
+        self.assertEqual(self.svc.approvals.get_action(self.aid)["status"], "proposed")
+        self.assertEqual(
+            len(self.svc.approvals.list_actions(self.ch["change_id"])),
+            before_count,
+        )
+
     def test_revision_cannot_smuggle_in_an_ineligible_candidate(self):
         from changeguard.errors import ToolError
+
         with self.assertRaises(ToolError):
-            self.svc.approvals.revise(REVIEWER, self.aid, dict(self.act["payload"], replacement_component_id="CMP-106"))
+            self.svc.approvals.revise(
+                REVIEWER, self.aid, dict(self.act["payload"], replacement_component_id="CMP-106")
+            )
 
     def test_stale_state_blocks_execution(self):
         self.svc.decide(REVIEWER, self.aid, "approved", self.h)
@@ -117,12 +138,21 @@ class ApprovalTests(unittest.TestCase):
     def test_stock_hold_before_after(self):
         ch = submit(self.svc, key="hold")
         from changeguard.tools import ToolContext, build_registry
+
         change = self.svc.get_change(ch["change_id"])
         with self.svc.db.connect("reader") as r:
             reg = build_registry(self.svc.settings)
             ctx = ToolContext(r, self.svc.settings, change, approvals=self.svc.approvals)
-            ok, data, _ = reg.call_with_retry("draft_change_request", {"action_type": "RESERVE_STOCK_HOLD", "component_id": "CMP-104",
-                                                                       "site_id": "SITE-NORTH", "hold_qty": 250}, ctx)
+            ok, data, _ = reg.call_with_retry(
+                "draft_change_request",
+                {
+                    "action_type": "RESERVE_STOCK_HOLD",
+                    "component_id": "CMP-104",
+                    "site_id": "SITE-NORTH",
+                    "hold_qty": 250,
+                },
+                ctx,
+            )
         self.assertTrue(ok, data)
         act = self.svc.approvals.get_action(data["action_id"])
         self.svc.decide(REVIEWER, act["action_id"], "approved", act["payload_hash"])
@@ -131,14 +161,23 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(json.loads(done["execution"]["before_json"]), {"reserved": 100})
         self.assertEqual(json.loads(done["execution"]["after_json"]), {"reserved": 350})
         with self.svc.db.connect("reader") as r:
-            self.assertEqual(r.query_one("SELECT reserved FROM inventory WHERE component_id='CMP-104' AND site_id='SITE-NORTH'")["reserved"], 350)
+            self.assertEqual(
+                r.query_one(
+                    "SELECT reserved FROM inventory WHERE component_id='CMP-104' AND site_id='SITE-NORTH'"
+                )["reserved"],
+                350,
+            )
 
     def test_second_exec_row_is_impossible_at_db_level(self):
         self.svc.decide(REVIEWER, self.aid, "approved", self.h)
         self.svc.execute(REVIEWER, self.aid)
         import sqlite3
+
         with self.svc.db.connect("admin") as c, self.assertRaises(sqlite3.IntegrityError):
-            c.execute("INSERT INTO executed_actions VALUES ('EXE-X', ?, 'APR-X', 'h', '{}', '{}', 'applied', NULL, 't', 'pending', NULL)", (self.aid,))
+            c.execute(
+                "INSERT INTO executed_actions VALUES ('EXE-X', ?, 'APR-X', 'h', '{}', '{}', 'applied', NULL, 't', 'pending', NULL)",
+                (self.aid,),
+            )
 
 
 if __name__ == "__main__":

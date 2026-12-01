@@ -1,4 +1,5 @@
 """Google Gemini REST (generateContent) with native function calling."""
+
 from __future__ import annotations
 
 import os
@@ -72,18 +73,30 @@ class GeminiClient(LLMClient):
                 contents.append({"role": "model", "parts": parts})
             elif m["role"] == "tool":
                 import json
-                part = {"functionResponse": {"name": m["name"], "response": {"result": json.loads(m["content"])}}}
+
+                part = {
+                    "functionResponse": {"name": m["name"], "response": {"result": json.loads(m["content"])}}
+                }
                 if contents and contents[-1]["role"] == "user" and contents[-1].get("_tool"):
                     contents[-1]["parts"].append(part)
                 else:
                     contents.append({"role": "user", "parts": [part], "_tool": True})
         for c in contents:
             c.pop("_tool", None)
-        decls = [{"name": t["name"], "description": t["description"], "parameters": to_gemini_schema(t["parameters"])}
-                 for t in tools]
-        body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
-                "tools": [{"functionDeclarations": decls}],
-                "toolConfig": {"functionCallingConfig": {"mode": "ANY"}}}
+        decls = [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": to_gemini_schema(t["parameters"]),
+            }
+            for t in tools
+        ]
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": contents,
+            "tools": [{"functionDeclarations": decls}],
+            "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
+        }
         temp = os.environ.get("CG_LLM_TEMPERATURE")
         if temp:
             body["generationConfig"] = {"temperature": float(temp)}
@@ -94,7 +107,9 @@ class GeminiClient(LLMClient):
             cand = data["candidates"][0]
             parts = cand["content"]["parts"]
         except (KeyError, IndexError) as e:
-            reason = (data.get("promptFeedback") or {}).get("blockReason") or (data.get("candidates") or [{}])[0].get("finishReason")
+            reason = (data.get("promptFeedback") or {}).get("blockReason") or (
+                data.get("candidates") or [{}]
+            )[0].get("finishReason")
             raise LLMError(f"no usable candidate (reason: {reason})") from e
         text, calls = [], []
         for i, p in enumerate(parts):
@@ -104,11 +119,17 @@ class GeminiClient(LLMClient):
                 fc = p["functionCall"]
                 calls.append(ToolCall(f"call_{i}", fc["name"], dict(fc.get("args") or {})))
         u = data.get("usageMetadata") or {}
-        return LLMTurn(text="".join(text) or None, tool_calls=calls,
-                       usage=Usage(u.get("promptTokenCount"), u.get("candidatesTokenCount")), raw=parts)
+        return LLMTurn(
+            text="".join(text) or None,
+            tool_calls=calls,
+            usage=Usage(u.get("promptTokenCount"), u.get("candidatesTokenCount")),
+            raw=parts,
+        )
 
     def generate(self, system, messages, tools):
-        data = post_json(f"{self.base_url}/models/{self.model}:generateContent",
-                         {"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
-                         self.build_request(system, messages, tools))
+        data = post_json(
+            f"{self.base_url}/models/{self.model}:generateContent",
+            {"x-goog-api-key": self.api_key, "Content-Type": "application/json"},
+            self.build_request(system, messages, tools),
+        )
         return self.parse_response(data)

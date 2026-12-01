@@ -13,7 +13,9 @@ class ToolTests(unittest.TestCase):
         self.change = self.svc.get_change(submit(self.svc)["change_id"])
         self.reader = self.svc.db.connect("reader")
         self.reg = build_registry(self.svc.settings)
-        self.ctx = ToolContext(self.reader, self.svc.settings, self.change, run_id=None, approvals=self.svc.approvals)
+        self.ctx = ToolContext(
+            self.reader, self.svc.settings, self.change, run_id=None, approvals=self.svc.approvals
+        )
 
     def call(self, name, args):
         return self.reg.call_with_retry(name, args, self.ctx)
@@ -32,11 +34,30 @@ class ToolTests(unittest.TestCase):
         self.assertEqual((ok, err["error"]["kind"], attempts), (False, "not_found", 1))
 
     def test_model_cannot_override_constraints(self):
-        ok, err, _ = self.call("calculate_impact_metrics", {"component_id": "CMP-104", "candidate_component_id": "CMP-106", "target_market": "US"})
+        ok, err, _ = self.call(
+            "calculate_impact_metrics",
+            {"component_id": "CMP-104", "candidate_component_id": "CMP-106", "target_market": "US"},
+        )
         self.assertFalse(ok)  # unknown field rejected
-        ok, data, _ = self.call("calculate_impact_metrics", {"component_id": "CMP-104", "candidate_component_id": "CMP-106"})
+        ok, data, _ = self.call(
+            "calculate_impact_metrics", {"component_id": "CMP-104", "candidate_component_id": "CMP-106"}
+        )
         self.assertEqual(data["candidate"]["eligibility"], "blocked")  # market EU comes from the request
         self.assertEqual(data["constraints_applied"]["target_market"], "EU")
+
+    def test_compliance_uses_authoritative_change_request_market(self):
+        ok, data, _ = self.call(
+            "check_compliance",
+            {"component_id": "CMP-104", "target_market": "US"},
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(data["component_id"], "CMP-104")
+        self.assertEqual(data["constraints_applied"]["target_market"], "EU")
+        self.assertEqual(
+            data["constraints_applied"]["source"],
+            "change request (cannot be overridden by the model)",
+        )
 
     def test_transient_faults_recover(self):
         for fault in ("timeout", "temporary_db", "empty", "malformed"):
@@ -61,8 +82,15 @@ class ToolTests(unittest.TestCase):
     def test_real_timeout(self):
         self.svc.settings.tool_timeout_seconds = 0.05
         self.svc.settings.max_retries_per_tool = 0
-        self.reg.register(ToolSpec("slow", "slow", {"type": "object", "properties": {}, "additionalProperties": False},
-                                   lambda c, a: (time.sleep(0.3), {"x": 1})[1], "read"))
+        self.reg.register(
+            ToolSpec(
+                "slow",
+                "slow",
+                {"type": "object", "properties": {}, "additionalProperties": False},
+                lambda c, a: (time.sleep(0.3), {"x": 1})[1],
+                "read",
+            )
+        )
         ok, err, _ = self.call("slow", {})
         self.assertFalse(ok)
         self.assertIn("timeout", json.dumps(err))
@@ -74,8 +102,12 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(err["error"]["kind"], "permission_denied")
 
     def test_draft_requires_eligible_candidate(self):
-        bad = {"action_type": "CREATE_CHANGE_ORDER", "component_id": "CMP-104", "replacement_component_id": "CMP-106",
-               "disposition": "substitute_candidate_review"}
+        bad = {
+            "action_type": "CREATE_CHANGE_ORDER",
+            "component_id": "CMP-104",
+            "replacement_component_id": "CMP-106",
+            "disposition": "substitute_candidate_review",
+        }
         ok, err, _ = self.call("draft_change_request", bad)
         self.assertEqual((ok, err["error"]["kind"]), (False, "unsafe_proposal"))
         self.assertIn("blocked", err["error"]["message"])
@@ -85,11 +117,24 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(self.svc.approvals.list_actions(self.change["change_id"]), [])
 
     def test_draft_forces_own_change_and_component(self):
-        ok, err, _ = self.call("draft_change_request", {"action_type": "CREATE_CHANGE_ORDER", "component_id": "CMP-210",
-                                                        "disposition": "redesign_review"})
+        ok, err, _ = self.call(
+            "draft_change_request",
+            {
+                "action_type": "CREATE_CHANGE_ORDER",
+                "component_id": "CMP-210",
+                "disposition": "redesign_review",
+            },
+        )
         self.assertEqual(err["error"]["kind"], "unsafe_proposal")
-        ok, data, _ = self.call("draft_change_request", {"action_type": "CREATE_CHANGE_ORDER", "component_id": "CMP-104",
-                                                         "replacement_component_id": "CMP-109", "disposition": "substitute_candidate_review"})
+        ok, data, _ = self.call(
+            "draft_change_request",
+            {
+                "action_type": "CREATE_CHANGE_ORDER",
+                "component_id": "CMP-104",
+                "replacement_component_id": "CMP-109",
+                "disposition": "substitute_candidate_review",
+            },
+        )
         self.assertTrue(ok)
         self.assertTrue(data["requires_human_approval"])
         act = self.svc.approvals.get_action(data["action_id"])
@@ -98,15 +143,26 @@ class ToolTests(unittest.TestCase):
 
     def test_proposal_count_is_limited(self):
         self.ctx.max_proposals = 1
-        a = {"action_type": "CREATE_CHANGE_ORDER", "component_id": "CMP-104", "replacement_component_id": "CMP-109",
-             "disposition": "substitute_candidate_review"}
+        a = {
+            "action_type": "CREATE_CHANGE_ORDER",
+            "component_id": "CMP-104",
+            "replacement_component_id": "CMP-109",
+            "disposition": "substitute_candidate_review",
+        }
         self.assertTrue(self.call("draft_change_request", a)[0])
-        ok, err, _ = self.call("draft_change_request", {**a, "disposition": "last_time_buy", "replacement_component_id": None})
+        ok, err, _ = self.call(
+            "draft_change_request", {**a, "disposition": "last_time_buy", "replacement_component_id": None}
+        )
         self.assertFalse(ok)
         self.assertEqual(err["error"]["kind"], "permission_denied")
 
     def test_stock_hold_rules(self):
-        base = {"action_type": "RESERVE_STOCK_HOLD", "component_id": "CMP-104", "site_id": "SITE-NORTH", "hold_qty": 10_000}
+        base = {
+            "action_type": "RESERVE_STOCK_HOLD",
+            "component_id": "CMP-104",
+            "site_id": "SITE-NORTH",
+            "hold_qty": 10_000,
+        }
         ok, err, _ = self.call("draft_change_request", base)
         self.assertEqual(err["error"]["kind"], "unsafe_proposal")  # exceeds available
         ok, data, _ = self.call("draft_change_request", {**base, "hold_qty": 100})

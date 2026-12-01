@@ -1,4 +1,5 @@
 """Demo authentication/authorisation: static tokens mapped to roles. Replace with real SSO in production."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

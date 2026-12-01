@@ -15,11 +15,13 @@ def make_llm(settings: Settings, provider: str | None = None, model: str | None 
         return GullibleMockLLM()
     if provider == "gemini":
         from .gemini import GeminiClient
+
         if not model:
             raise LLMError("set CG_LLM_MODEL to a Gemini model name")
         return GeminiClient(model)
     if provider == "openai":
         from .openai_client import OpenAIClient
+
         if not model:
             raise LLMError("set CG_LLM_MODEL to an OpenAI-compatible model name")
         return OpenAIClient(model)
